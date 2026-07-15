@@ -216,3 +216,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Dados sensiveis (PII) - repositorio publico, nunca versionar dados reais
+/data/
+
+# Artefatos de tooling local
+graphify-out/
+.gemini/
+GEMINI.md
