@@ -77,23 +77,34 @@ def configure_blas_threads(threads_per_process: int | None = None, n_parallel_pr
 
 def run_parallel_jobs(fn: Callable, job_args: Sequence[tuple], n_jobs: int = -1) -> List:
     """
-    Executa fn(*args) para cada tupla em job_args em processos separados
-    (joblib/loky). Use para combinações independentes de (fold, candidato) -
-    o paralelismo real de CPU aqui vem de rodar vários MODELOS ao mesmo
-    tempo, não de paralelizar dentro de um único GradientBoostingSurvival
-    (que é sequencial por construção).
+    Executa fn(*args) para cada tupla em job_args em paralelo. Use para
+    combinações independentes de (fold, candidato) - o paralelismo real de
+    CPU aqui vem de rodar vários MODELOS ao mesmo tempo, não de paralelizar
+    dentro de um único GradientBoostingSurvival (que é sequencial por
+    construção).
+
+    Backend "threading", não "loky" (processos): o backend baseado em
+    processos do joblib depende do multiprocessing "spawn" no Windows, que
+    precisa reimportar o módulo __main__ em cada worker - quando o
+    entrypoint é executado via `python -m pacote.modulo`, essa reimportação
+    pode travar (nunca completa nem levanta erro) em vez de paralelizar,
+    problema observado na prática rodando este pipeline. Threading evita
+    esse problema inteiramente; funciona bem aqui porque o custo real do
+    treino está dentro de rotinas C/Cython do numpy/scikit-learn/
+    scikit-survival, que liberam o GIL durante o cálculo - o Python em si
+    fica pouco tempo segurando o lock.
     """
     from joblib import Parallel, delayed
 
     n_workers = multiprocessing.cpu_count() if n_jobs == -1 else n_jobs
     n_workers = min(n_workers, len(job_args)) if job_args else 1
 
-    logger.info(f"Executando {len(job_args)} job(s) em até {n_workers} processo(s) paralelo(s).")
+    logger.info(f"Executando {len(job_args)} job(s) em até {n_workers} thread(s) paralela(s).")
 
-    return Parallel(n_jobs=n_jobs, backend="loky")(delayed(fn)(*args) for args in job_args)
+    return Parallel(n_jobs=n_jobs, backend="threading")(delayed(fn)(*args) for args in job_args)
 
 
-def cpu_friendly_gbs_params(n_estimators: int = 150, subsample: float = 0.6) -> dict:
+def cpu_friendly_gbs_params(n_estimators: int = 50, subsample: float = 0.6) -> dict:
     """
     Hiperparâmetros para GradientBoostingSurvivalAnalysis pensados para CPU
     sem GPU: subsample < 1.0 ativa boosting estocástico (cada árvore vê só
@@ -102,6 +113,15 @@ def cpu_friendly_gbs_params(n_estimators: int = 150, subsample: float = 0.6) -> 
     espaço de busca de splits. Ajuste n_estimators para cima só depois de
     confirmar que o tempo por iteração está razoável - dobrar estimators
     dobra o tempo total (boosting é sequencial, não há paralelismo aqui).
+
+    n_estimators=50 (não o padrão de 100-200 usado em GPU/histogram
+    boosting) é deliberado: medido nesta base, GradientBoostingSurvivalAnalysis
+    do scikit-survival (implementação exact-split, não histogram-based) custa
+    ~1.4s por árvore num snapshot de ~7.5k linhas - um fold acumulado maior
+    custa proporcionalmente mais. 150 estimators por fold levava minutos e
+    tornava a iteração impraticável em CPU. Uma vez que o pipeline estiver
+    estável, subir esse valor é um tradeoff consciente entre tempo de treino
+    e desempenho, não algo a fazer por padrão.
     """
     return {
         "n_estimators": n_estimators,
