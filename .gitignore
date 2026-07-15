@@ -217,6 +217,10 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# Registro de modelos - artefatos binarios grandes e reproduziveis a partir
+# do codigo + dados versionados; nao pertencem ao git.
+model_registry/
+
 # Dados sensiveis (PII) - repositorio publico, nunca versionar dados reais
 /data/
 

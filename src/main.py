@@ -27,6 +27,7 @@ from src.features.preprocessing import PreprocessingPipelineFactory
 from src.model.split import TimeSeriesEmbargoSplitter
 from src.model.train import SurvivalModelTrainer
 from src.model.evaluate import SurvivalEvaluator
+from src.model.registry import ModelRegistry
 
 NUM_FEATURES = [
     "tenure_days",
@@ -114,11 +115,15 @@ def run_labeling_pipeline() -> pd.DataFrame:
 def _train_and_score(model_name: str, df_train: pd.DataFrame, df_val: pd.DataFrame, fold_idx: int) -> dict:
     """
     Job independente de (fold, candidato), executado em paralelo via
-    run_parallel_jobs (ver src/utils/cpu_training_optimizer.py).
+    run_parallel_jobs (ver src/utils/cpu_training_optimizer.py). Registra o
+    artefato treinado no ModelRegistry (src/model/registry.py) - todo fold e
+    candidato ficam auditáveis, não só o que eventualmente for promovido a
+    campeão (critério de promoção ainda não implementado - fase 4).
     """
     preproc_factory = PreprocessingPipelineFactory(NUM_FEATURES, CAT_FEATURES)
     trainer = SurvivalModelTrainer()
     evaluator = SurvivalEvaluator()
+    registry = ModelRegistry()
 
     X_train = df_train[NUM_FEATURES + CAT_FEATURES]
     X_val = df_val[NUM_FEATURES + CAT_FEATURES]
@@ -136,12 +141,30 @@ def _train_and_score(model_name: str, df_train: pd.DataFrame, df_val: pd.DataFra
 
     with log_duration(f"fold {fold_idx} | {model_name}"):
         treinado = trainer.train_fold(pipeline, X_train, y_train)
-        c_index = evaluator.calculate_concordance_index(y_val, treinado.predict(X_val))
+        c_index_train = evaluator.calculate_concordance_index(y_train, treinado.predict(X_train))
+        c_index_val = evaluator.calculate_concordance_index(y_val, treinado.predict(X_val))
+
+    metrics = {"c_index_train": c_index_train, "c_index_val": c_index_val}
+    version = registry.save(
+        treinado,
+        model_name=model_name,
+        metrics=metrics,
+        feature_columns=NUM_FEATURES + CAT_FEATURES,
+        extra_metadata={
+            "fold": fold_idx,
+            "n_train": len(df_train),
+            "n_val": len(df_val),
+            "train_until": str(df_train["snapshot_date"].max().date()),
+            "val_snapshot": str(df_val["snapshot_date"].max().date()),
+        },
+    )
 
     return {
         "fold": fold_idx,
         "model": model_name,
-        "c_index": c_index,
+        "version": version,
+        "c_index_train": c_index_train,
+        "c_index_val": c_index_val,
         "n_train": len(df_train),
         "n_val": len(df_val),
     }
@@ -185,7 +208,8 @@ def run_training_pipeline() -> None:
     for r in sorted(results, key=lambda r: (r["fold"], r["model"])):
         logging.info(
             f"Fold {r['fold']} | {r['model'].upper()} | Treino: {r['n_train']} | "
-            f"Validação: {r['n_val']} | C-index: {r['c_index']:.4f}"
+            f"Validação: {r['n_val']} | C-index treino: {r['c_index_train']:.4f} | "
+            f"C-index validação: {r['c_index_val']:.4f} | versão registrada: {r['version']}"
         )
 
 
