@@ -9,9 +9,20 @@ dependencies = [
     "pandas>=3.0.3",
     "pyarrow>=25.0.0",
     "scikit-learn>=1.9.0",
+    "scikit-survival>=0.28.0",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
 ]
+
+[tool.uv]
+# ecos (dependencia transitiva de scikit-survival, usada somente por
+# sksurv.svm, que este projeto nao usa) nao tem wheel para Python 3.14 em
+# nenhuma plataforma e exige Visual Studio Build Tools para compilar do
+# codigo-fonte. O marcador abaixo neutraliza a exigencia sem afetar
+# CoxPHSurvivalAnalysis/RandomSurvivalForest/GradientBoostingSurvivalAnalysis,
+# que sao os candidatos usados (fase 4). Reavaliar quando ecos publicar
+# wheels para cp314.
+override-dependencies = ["ecos; sys_platform == 'never_match_any_platform'"]
