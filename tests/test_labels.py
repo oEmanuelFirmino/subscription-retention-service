@@ -29,6 +29,7 @@ def test_churn_confirmado_antes_do_corte_gera_evento_1():
 
     assert out.loc[0, "event"] == 1
     assert out.loc[0, "duration"] == 31
+    assert bool(out.loc[0, "resolved"]) is True
 
 
 def test_assinatura_ativa_no_corte_gera_evento_0_e_duration_ate_tc():
@@ -49,6 +50,7 @@ def test_assinatura_ativa_no_corte_gera_evento_0_e_duration_ate_tc():
 
     assert out.loc[0, "event"] == 0
     assert out.loc[0, "duration"] == (t_c - pd.Timestamp("2026-01-01")).days
+    assert bool(out.loc[0, "resolved"]) is False, "Assinatura ainda ativa nao deveria estar resolvida"
 
 
 def test_evento_apos_o_corte_nao_vaza_como_churn():
@@ -93,6 +95,11 @@ def test_reativacao_dentro_da_janela_r_reclassifica_para_censura():
 
     sub_1 = out[out["subscription_id"] == "sub_1"].iloc[0]
     assert sub_1["event"] == 0, "Reativação em 14 dias (< R=30) deveria censurar o churn"
+    assert bool(sub_1["resolved"]) is True, (
+        "Mesmo censurada por reativação, a saída é permanente para ESSA assinatura - "
+        "resolved=True permite ao pipeline parar de repeti-la em snapshots futuros "
+        "(ver main.py:_drop_snapshots_after_resolution)"
+    )
 
 
 def test_status_administrativo_fora_da_lista_nao_conta_como_churn():

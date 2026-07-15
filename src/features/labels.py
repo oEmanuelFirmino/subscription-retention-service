@@ -59,6 +59,14 @@ class SurvivalTargetGenerator:
         df["event"] = churn_confirmed.astype(int)
         df["duration"] = np.where(resolved_by_tc, duration_resolved, duration_ongoing)
         df["snapshot_date"] = snapshot_date
+        # Marca qualquer assinatura com desfecho permanentemente determinado em t_c -
+        # churn confirmado OU censura definitiva (reativação, encerramento administrativo).
+        # Diferente de "event", cobre também os casos censurados-para-sempre: sem essa
+        # distinção, uma assinatura reativada em 2020 reaparece em TODO snapshot mensal de
+        # 2025 com duration congelada (a mesma desde 2020) enquanto suas outras features
+        # point-in-time continuam avançando - linhas ruidosas e inconsistentes. Ver
+        # main.py:_drop_snapshots_after_resolution.
+        df["resolved"] = resolved_by_tc
 
         n_events = int(df["event"].sum())
         self.logger.info(
@@ -66,4 +74,4 @@ class SurvivalTargetGenerator:
             f"Censurados: {len(df) - n_events} | Reativações detectadas: {int(reactivated.sum())}"
         )
 
-        return df[["subscription_id", "customer_id", "snapshot_date", "duration", "event"]]
+        return df[["subscription_id", "customer_id", "snapshot_date", "duration", "event", "resolved"]]

@@ -45,23 +45,35 @@ NUM_FEATURES = [
 CAT_FEATURES = ["payment_method", "billing_period"]
 
 
-def _drop_snapshots_after_first_event(df_labeled: pd.DataFrame) -> pd.DataFrame:
+def _drop_snapshots_after_resolution(df_labeled: pd.DataFrame) -> pd.DataFrame:
     """
-    Uma vez que o churn de uma assinatura é confirmado num snapshot, ela sai
-    do "risco" e não deve gerar novas observações nos snapshots seguintes -
-    isso só duplicaria a mesma assinatura resolvida em todo mês posterior,
-    inflando artificialmente o dataset e fazendo o mesmo customer_id
-    atravessar quase todos os folds do walk-forward. Assinaturas censuradas
-    (event=0) continuam aparecendo em cada snapshot normalmente - isso é
-    esperado e correto (observação repetida de quem segue em risco).
+    Uma vez que o desfecho de uma assinatura é permanentemente determinado num
+    snapshot - `resolved=True`, seja por churn confirmado (event=1) OU por
+    censura definitiva (reativação, encerramento administrativo) -, ela sai
+    do "risco" e não deve gerar novas observações nos snapshots seguintes.
+
+    Usar apenas `event==1` aqui (versão anterior) deixava passar um bug real:
+    uma assinatura censurada por reativação (ex: cliente cancelou em 2020 e
+    reabriu em menos de 30 dias) tem `duration`/`event` fixos desde então,
+    mas `event` permanece 0 para sempre - então ela reaparecia em TODO
+    snapshot mensal de 2025 com a MESMA duration de 2020, enquanto suas
+    features point-in-time (tenure_days etc.) continuavam avançando
+    normalmente. Isso gerava linhas internamente inconsistentes (duration
+    "congelada" vs. features "vivas") concentradas no treino, contribuindo
+    para o treino ter desempenho pior que a validação num teste de
+    ablação - o oposto do padrão esperado de overfitting.
+
+    Assinaturas genuinamente censuradas (resolved=False, ainda ativas e sem
+    desfecho definido) continuam aparecendo em cada snapshot normalmente -
+    isso é esperado e correto (observação repetida de quem segue em risco).
     """
     df = df_labeled.sort_values(["subscription_id", "snapshot_date"])
-    first_event_date = (
-        df.loc[df["event"] == 1].groupby("subscription_id")["snapshot_date"].min()
+    first_resolution_date = (
+        df.loc[df["resolved"]].groupby("subscription_id")["snapshot_date"].min()
     )
-    df = df.merge(first_event_date.rename("first_event_date"), on="subscription_id", how="left")
-    keep = df["first_event_date"].isna() | (df["snapshot_date"] <= df["first_event_date"])
-    return df.loc[keep].drop(columns=["first_event_date"]).reset_index(drop=True)
+    df = df.merge(first_resolution_date.rename("first_resolution_date"), on="subscription_id", how="left")
+    keep = df["first_resolution_date"].isna() | (df["snapshot_date"] <= df["first_resolution_date"])
+    return df.loc[keep].drop(columns=["first_resolution_date"]).reset_index(drop=True)
 
 
 def run_labeling_pipeline() -> pd.DataFrame:
@@ -89,7 +101,7 @@ def run_labeling_pipeline() -> pd.DataFrame:
     df_labeled = df_features.merge(
         df_targets, on=["subscription_id", "customer_id", "snapshot_date"], how="inner"
     )
-    df_labeled = _drop_snapshots_after_first_event(df_labeled)
+    df_labeled = _drop_snapshots_after_resolution(df_labeled)
 
     logging.info(
         f"Labeled dataset construído: {len(df_labeled)} linhas em "
@@ -101,9 +113,8 @@ def run_labeling_pipeline() -> pd.DataFrame:
 
 def _train_and_score(model_name: str, df_train: pd.DataFrame, df_val: pd.DataFrame, fold_idx: int) -> dict:
     """
-    Job independente de (fold, candidato) - roda num processo separado via
-    run_parallel_jobs. Precisa ser uma função de módulo (não um closure) para
-    ser "picklable" pelo backend loky do joblib.
+    Job independente de (fold, candidato), executado em paralelo via
+    run_parallel_jobs (ver src/utils/cpu_training_optimizer.py).
     """
     preproc_factory = PreprocessingPipelineFactory(NUM_FEATURES, CAT_FEATURES)
     trainer = SurvivalModelTrainer()
