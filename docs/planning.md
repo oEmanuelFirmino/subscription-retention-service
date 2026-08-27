@@ -1,7 +1,5 @@
 # Planejamento completo para modelo de probabilidade de churn
 
-**Autor:** Manus AI**Escopo:** clube de assinatura com cobrança recorrente**Base analisada:** amostra CSV fornecida, com 6 registros e 70 colunas**Objetivo:** construir um dataset temporal confiável e um modelo calibrado de **Análise de Sobrevivência** para prever o churn de assinantes, adequado à priorização de ações de retenção.
-
 ## 1. Resumo executivo
 
 A base fornecida contém uma linha por assinatura e campos de contrato, renovação, valores, produto, cobrança, entrega, dispositivo e identificação do cliente. Ela é suficiente para desenhar a arquitetura e as regras de tratamento, mas a amostra analisada **não é suficiente para treinar nem validar** um modelo: há somente seis assinaturas, todas iniciadas praticamente no mesmo momento, sem churn observado e sem histórico detalhado de eventos.
